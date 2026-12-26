@@ -1,9 +1,9 @@
 use std::error::Error;
 use std::fmt::Write;
 
+use rdf_repository_export::{Graph, RdfNode, TurtleBlock, TurtleConfig};
 use rdf_trilith_iri::IriAbsoluteBuf;
-use rdf_repository_export::store::turtle::{TurtleBlock, TurtleConfig};
-use rdf_repository_export::tree::{Graph, RdfNode};
+use rdf_trilith_statement::to_oxrdf;
 
 const EXPECTED: &str = r#"0..44 "@prefix prov: <http://www.w3.org/ns/prov#> ."
 46..103 "<> a prov:Activity ;\n    prov:wasAssociatedWith <alice> ."
@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             &text[statement.span.clone()]
         )?;
         for triple in statement.triples() {
-            writeln!(output, "    {}", oxrdf::Triple::from(triple))?;
+            writeln!(output, "    {}", to_oxrdf(triple))?;
         }
     }
     assert_eq!(output, EXPECTED);

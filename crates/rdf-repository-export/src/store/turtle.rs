@@ -1,11 +1,12 @@
 pub mod statement;
 
-use rdf_trilith_graph::{Triple, TripleBuf};
-use rdf_trilith_iri::IriAbsolute;
 use oxrdfio::{RdfFormat, RdfParser};
+use rdf_trilith_iri::IriAbsolute;
+use rdf_trilith_statement::{TriplePositions, from_oxrdf};
 use snafu::{OptionExt, ResultExt};
 
 use crate::store::turtle::statement::{Statement, StatementConfig};
+use crate::store::{StoredTriple, same};
 use crate::tree::{Graph, RdfNode};
 use crate::{
     Error, GrammarSnafu, IriSnafu, RdfSnafu, TurtleParseSnafu, TurtleSyntaxSnafu, UnsupportedSnafu,
@@ -24,21 +25,20 @@ impl TurtleBlock {
     pub fn statements(&self) -> &[Statement] {
         &self.statements
     }
+
+    pub fn stored_triples(&self) -> impl Iterator<Item = &StoredTriple> {
+        self.statements.iter().flat_map(Statement::stored_triples)
+    }
 }
 
 impl Graph for TurtleBlock {
-    type Triple<'g> = Triple<'g>;
-
-    fn triples(&self) -> impl Iterator<Item = Triple<'_>> {
-        self.statements
-            .iter()
-            .flat_map(|statement| statement.triples())
+    fn triples(&self) -> impl Iterator<Item = &impl TriplePositions> {
+        self.stored_triples()
     }
 
-    fn contains<'s>(&'s self, triple: Triple<'s>) -> bool {
-        self.statements
-            .iter()
-            .any(|statement| statement.contains(triple))
+    fn contains(&self, triple: impl TriplePositions) -> bool {
+        self.stored_triples()
+            .any(|candidate| same(candidate, &triple))
     }
 
     fn len(&self) -> usize {
@@ -87,15 +87,14 @@ fn is_directive(statement: &tree_sitter::Node) -> bool {
         .any(|child| matches!(child.kind(), "base" | "prefix"))
 }
 
-fn parse_statement(text: &str, base: &IriAbsolute) -> Result<Vec<TripleBuf>, Error> {
+fn parse_statement(text: &str, base: &IriAbsolute) -> Result<Vec<StoredTriple>, Error> {
     let base: &str = base;
     RdfParser::from_format(RdfFormat::Turtle)
         .with_base_iri(base)
         .context(IriSnafu)?
         .for_slice(text)
         .map(|quad| {
-            TripleBuf::try_from(oxrdf::Triple::from(quad.context(RdfSnafu)?))
-                .context(UnsupportedSnafu)
+            from_oxrdf(oxrdf::Triple::from(quad.context(RdfSnafu)?)).context(UnsupportedSnafu)
         })
         .collect()
 }

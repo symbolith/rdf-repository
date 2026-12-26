@@ -9,8 +9,8 @@ mdast_util_to_markdown = "0.0.2"
 oxrdf = { version = "0.3", features = ["rdf-12"] }
 oxrdfio = { version = "0.2", features = ["rdf-12"] }
 pulldown-cmark = { version = "0.13", default-features = false }
-rdf-trilith-graph = { path = "../rdf-trilith/crates/rdf-trilith-graph" }
 rdf-trilith-iri = { path = "../rdf-trilith/crates/rdf-trilith-iri" }
+rdf-trilith-statement = { path = "../rdf-trilith/crates/rdf-trilith-statement" }
 rdf-trilith-term = { path = "../rdf-trilith/crates/rdf-trilith-term" }
 saphyr = "0.0.6"
 serde_json = "1"

@@ -1,9 +1,10 @@
-use rdf_trilith_graph::{Triple, TripleBuf};
-use rdf_trilith_iri::IriAbsolute;
 use oxrdfio::{JsonLdProfileSet, RdfFormat, RdfParser};
+use rdf_trilith_iri::IriAbsolute;
+use rdf_trilith_statement::{TriplePositions, from_oxrdf};
 use snafu::{OptionExt, ResultExt, ensure};
 
 use crate::store::wikilink::note_link_target;
+use crate::store::{StoredTriple, same};
 use crate::tree::{Graph, RdfNode};
 use crate::{
     Error, InvalidContextSnafu, IriSnafu, JsonLdDocumentSnafu, NotJsonCompatibleSnafu, RdfSnafu,
@@ -11,7 +12,7 @@ use crate::{
 };
 
 pub struct YamlBlock {
-    triples: Vec<TripleBuf>,
+    triples: Vec<StoredTriple>,
 }
 
 pub struct Schema {
@@ -24,15 +25,21 @@ pub struct YamlConfig<'a> {
     pub schema: &'a Schema,
 }
 
-impl Graph for YamlBlock {
-    type Triple<'g> = Triple<'g>;
+impl YamlBlock {
+    pub fn stored_triples(&self) -> &[StoredTriple] {
+        &self.triples
+    }
+}
 
-    fn triples(&self) -> impl Iterator<Item = Triple<'_>> {
-        self.triples.iter().map(Triple::from)
+impl Graph for YamlBlock {
+    fn triples(&self) -> impl Iterator<Item = &impl TriplePositions> {
+        self.triples.iter()
     }
 
-    fn contains<'s>(&'s self, triple: Triple<'s>) -> bool {
-        self.triples().any(|candidate| candidate == triple)
+    fn contains(&self, triple: impl TriplePositions) -> bool {
+        self.triples
+            .iter()
+            .any(|candidate| same(candidate, &triple))
     }
 
     fn len(&self) -> usize {
@@ -84,8 +91,7 @@ impl RdfNode for YamlBlock {
             .for_slice(&document);
         let triples = parser
             .map(|quad| {
-                TripleBuf::try_from(oxrdf::Triple::from(quad.context(RdfSnafu)?))
-                    .context(UnsupportedSnafu)
+                from_oxrdf(oxrdf::Triple::from(quad.context(RdfSnafu)?)).context(UnsupportedSnafu)
             })
             .collect::<Result<_, _>>()?;
         Ok(YamlBlock { triples })

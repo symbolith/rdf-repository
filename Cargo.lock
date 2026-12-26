@@ -359,8 +359,8 @@ dependencies = [
  "oxrdf",
  "oxrdfio",
  "pulldown-cmark",
- "rdf-trilith-graph",
  "rdf-trilith-iri",
+ "rdf-trilith-statement",
  "rdf-trilith-term",
  "serde_json",
  "serde_yaml",
@@ -391,14 +391,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rdf-trilith-graph"
-version = "0.1.0"
-dependencies = [
- "oxrdf",
- "rdf-trilith-term",
-]
-
-[[package]]
 name = "rdf-trilith-iri"
 version = "0.1.0"
 dependencies = [
@@ -417,6 +409,14 @@ dependencies = [
 [[package]]
 name = "rdf-trilith-macro-validated"
 version = "0.1.0"
+
+[[package]]
+name = "rdf-trilith-statement"
+version = "0.1.0"
+dependencies = [
+ "oxrdf",
+ "rdf-trilith-term",
+]
 
 [[package]]
 name = "rdf-trilith-term"

@@ -1,5 +1,13 @@
-pub mod store;
-pub mod tree;
+mod store;
+mod tree;
+
+pub use store::StoredTriple;
+pub use store::markdown::{MarkdownConfig, MarkdownFile};
+pub use store::repo::{Repo, RepoConfig};
+pub use store::turtle::statement::Statement;
+pub use store::turtle::{TurtleBlock, TurtleConfig};
+pub use store::yaml::Schema;
+pub use tree::{Graph, Lookup, RdfNode, TriplePattern};
 
 use std::io;
 use std::path::PathBuf;
@@ -22,10 +30,10 @@ pub enum Error {
         reference: String,
         source: rdf_trilith_iri::ValidationError,
     },
-    #[snafu(display("invalid RDF term"))]
-    Term { source: rdf_trilith_term::ValidationError },
     #[snafu(display("unsupported RDF construct"))]
-    Unsupported { source: rdf_trilith_term::ConversionError },
+    Unsupported {
+        source: rdf_trilith_term::ConversionError,
+    },
     #[snafu(display("frontmatter has no closing fence"))]
     UnclosedFrontmatter,
     #[snafu(display("invalid YAML frontmatter"))]

@@ -1,15 +1,14 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use rdf_trilith_graph::{GraphMut, MemoryGraph, Triple, TripleBuf};
+use rdf_repository_export::{
+    Graph, MarkdownConfig, MarkdownFile, RdfNode, Repo, RepoConfig, Schema, StoredTriple,
+    TurtleBlock, TurtleConfig,
+};
 use rdf_trilith_iri::{IriAbsoluteBuf, IriBuf};
-use rdf_repository_export::store::markdown::{MarkdownConfig, MarkdownFile};
-use rdf_repository_export::store::repo::{Repo, RepoConfig};
-use rdf_repository_export::store::turtle::{TurtleBlock, TurtleConfig};
-use rdf_repository_export::store::yaml::Schema;
-use rdf_repository_export::tree::{Graph, RdfNode};
+use rdf_trilith_statement::{GraphMut, MemoryGraph, ObjectBuf, TriplePositions};
+use rdf_trilith_term::{DatatypeIriBuf, Literal};
 use serde_json::json;
-use rdf_trilith_term::{LexicalFormBuf, Literal};
 
 const BASE: &str = "https://wiki.example.org/note";
 
@@ -31,21 +30,21 @@ fn body_predicate() -> IriBuf {
 
 fn simple(text: &str) -> Literal {
     Literal::Simple {
-        lexical_form: LexicalFormBuf::new(text).unwrap(),
+        lexical_form: text.to_owned(),
     }
 }
 
 fn typed(text: &str, datatype: &str) -> Literal {
     Literal::Typed {
-        lexical_form: LexicalFormBuf::new(text).unwrap(),
-        datatype_iri: iri(datatype),
+        lexical_form: text.to_owned(),
+        datatype_iri: DatatypeIriBuf::new(datatype).unwrap(),
     }
 }
 
 fn body_count(graph: &MemoryGraph) -> usize {
     graph
         .triples()
-        .filter(|triple| *triple.predicate == body_predicate())
+        .filter(|triple| triple.predicate() == body_predicate())
         .count()
 }
 
@@ -71,7 +70,11 @@ fn note(stem: &str) -> IriBuf {
     iri(&format!("{BASE}/{stem}"))
 }
 
-fn collect(store: &impl for<'g> Graph<Triple<'g> = Triple<'g>>) -> MemoryGraph {
+fn triple(subject: IriBuf, predicate: IriBuf, object: impl Into<ObjectBuf>) -> StoredTriple {
+    (subject.into(), predicate, object.into())
+}
+
+fn collect(store: &impl Graph) -> MemoryGraph {
     let mut graph = MemoryGraph::new();
     for triple in store.triples() {
         graph.insert(triple);
@@ -106,12 +109,12 @@ fn edge(fixture: &str) -> MemoryGraph {
 #[test]
 fn note_without_frontmatter() {
     let graph = export("minimal.md");
-    let expected = TripleBuf::new(
+    let expected = triple(
         note("minimal"),
         references(),
         note("0176aad4-8445-431d-93f0-eeff1a5b5f09"),
     );
-    assert!(graph.contains(Triple::from(&expected)));
+    assert!(graph.contains(&expected));
     assert_eq!(body_count(&graph), 1);
     assert_eq!(graph.len(), 2);
 }
@@ -121,35 +124,35 @@ fn note_with_yaml_frontmatter() {
     let graph = export("plan.md");
     let subject = note("plan");
     let expected = [
-        TripleBuf::new(subject.clone(), rdf_type(), note("20251204173152")),
-        TripleBuf::new(
+        triple(subject.clone(), rdf_type(), note("20251204173152")),
+        triple(
             subject.clone(),
             iri("http://www.w3.org/2000/01/rdf-schema#label"),
             simple("AP1"),
         ),
-        TripleBuf::new(
+        triple(
             subject.clone(),
             iri("http://www.w3.org/ns/prov#startedAtTime"),
             typed("2025-02-01", "http://www.w3.org/2001/XMLSchema#date"),
         ),
-        TripleBuf::new(
+        triple(
             subject.clone(),
             iri("http://www.w3.org/ns/prov#wasAssociatedWith"),
             note("60178bab-87e1-4425-943d-873d35f6c928"),
         ),
-        TripleBuf::new(
+        triple(
             subject.clone(),
             references(),
             note("bf9186dc-894b-4a7a-8efb-701657478b02"),
         ),
-        TripleBuf::new(
+        triple(
             subject,
             references(),
             note("3c46d666-b5a6-499d-a4ab-ef659982b882"),
         ),
     ];
     for triple in expected {
-        assert!(graph.contains(Triple::from(&triple)), "missing {triple:?}");
+        assert!(graph.contains(&triple), "missing {triple:?}");
     }
 }
 
@@ -158,24 +161,24 @@ fn note_with_turtle_frontmatter() {
     let graph = export("turtle.md");
     let subject = note("turtle");
     let expected = [
-        TripleBuf::new(
+        triple(
             subject.clone(),
             rdf_type(),
             iri("http://www.w3.org/ns/prov#Activity"),
         ),
-        TripleBuf::new(
+        triple(
             subject.clone(),
             iri("http://www.w3.org/ns/prov#wasAssociatedWith"),
             note("60178bab-87e1-4425-943d-873d35f6c928"),
         ),
-        TripleBuf::new(
+        triple(
             subject,
             references(),
             note("3c46d666-b5a6-499d-a4ab-ef659982b882"),
         ),
     ];
     for triple in expected {
-        assert!(graph.contains(Triple::from(&triple)), "missing {triple:?}");
+        assert!(graph.contains(&triple), "missing {triple:?}");
     }
 }
 
@@ -192,31 +195,27 @@ fn repo_produces_the_union() {
     let graph = collect(&repo);
     assert_eq!(graph.len(), 20);
     assert_eq!(body_count(&graph), 5);
-    assert!(graph.contains(Triple::from(&TripleBuf::new(
+    assert!(graph.contains(triple(
         note("minimal"),
         references(),
         note("0176aad4-8445-431d-93f0-eeff1a5b5f09"),
-    ))));
-    assert!(graph.contains(Triple::from(&TripleBuf::new(
+    )));
+    assert!(graph.contains(triple(
         note("turtle"),
         rdf_type(),
         iri("http://www.w3.org/ns/prov#Activity"),
-    ))));
-    assert!(graph.contains(Triple::from(&TripleBuf::new(
+    )));
+    assert!(graph.contains(triple(
         note("sub/nested"),
         references(),
         note("sub/sibling"),
-    ))));
-    assert!(graph.contains(Triple::from(&TripleBuf::new(
+    )));
+    assert!(graph.contains(triple(
         note("sub/My%20Note"),
         references(),
         note("sub/minimal"),
-    ))));
-    assert!(graph.contains(Triple::from(&TripleBuf::new(
-        note("graph"),
-        references(),
-        note("minimal")
-    ))));
+    )));
+    assert!(graph.contains(triple(note("graph"), references(), note("minimal"))));
 }
 
 fn turtle_block(text: &str) -> TurtleBlock {
@@ -255,7 +254,7 @@ fn shared_blank_node_label_across_statements() {
                 _:shared <http://example.org/p> <http://example.org/b> .\n";
     let graph = collect(&turtle_block(text));
     assert_eq!(graph.len(), 2);
-    let subjects: HashSet<_> = graph.triples().map(|triple| triple.subject).collect();
+    let subjects: HashSet<_> = graph.triples().map(|triple| triple.subject()).collect();
     assert_eq!(subjects.len(), 1);
 }
 
@@ -270,11 +269,7 @@ fn blank_node_property_list_statement() {
 #[test]
 fn link_with_heading_anchor() {
     let graph = edge("anchor.md");
-    assert!(graph.contains(Triple::from(&TripleBuf::new(
-        note("anchor"),
-        references(),
-        note("other")
-    ))));
+    assert!(graph.contains(triple(note("anchor"), references(), note("other"))));
     assert_eq!(graph.len(), 2);
 }
 
@@ -289,38 +284,38 @@ fn comment_only_frontmatter() {
 fn markdown_link_in_literal_survives() {
     let graph = edge("links.md");
     let expected = [
-        TripleBuf::new(
+        triple(
             note("links"),
             iri("http://purl.org/dc/terms/abstract"),
             simple("[AP2](3c46d666.md)"),
         ),
-        TripleBuf::new(
+        triple(
             note("links"),
             iri("http://www.w3.org/ns/prov#wasAssociatedWith"),
             note("60178bab"),
         ),
     ];
     for triple in expected {
-        assert!(graph.contains(Triple::from(&triple)), "missing {triple:?}");
+        assert!(graph.contains(&triple), "missing {triple:?}");
     }
 }
 
 #[test]
 fn crlf_turtle_frontmatter() {
     let graph = edge("crlf.md");
-    assert!(graph.contains(Triple::from(&TripleBuf::new(
+    assert!(graph.contains(triple(
         note("crlf"),
         iri("http://www.w3.org/ns/prov#wasAssociatedWith"),
         note("other"),
-    ))));
+    )));
 }
 
 #[test]
 fn byte_order_mark_before_frontmatter() {
     let graph = edge("bom.md");
-    assert!(graph.contains(Triple::from(&TripleBuf::new(
+    assert!(graph.contains(triple(
         note("bom"),
         iri("http://www.w3.org/2000/01/rdf-schema#label"),
         simple("x"),
-    ))));
+    )));
 }

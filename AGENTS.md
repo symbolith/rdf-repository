@@ -14,7 +14,7 @@ Virtual Cargo workspace, all crates under `crates/`.
 
 ## Key Decisions
 
-- **RDF data model**: rdf-trilith crates (`rdf-trilith-term` terms, `rdf-trilith-graph` triples and `Graph` traits) in rdf-repository-export; `oxrdf`/`oxrdfio` only at the parse/serialize boundary via the rdf-trilith `oxrdf` compat features
+- **RDF data model**: rdf-trilith crates (`rdf-trilith-term` terms, `rdf-trilith-statement` position traits and `Graph` traits) in rdf-repository-export; `oxrdf`/`oxrdfio` only at the parse/serialize boundary via the rdf-trilith `oxrdf` compat features
 - **Frontmatter RDF formats**: Turtle, JSON-LD, N-Triples, RDF/XML, N-Quads, TriG
 - **Markdown parser**: TBD (comrak or pulldown-cmark)
 - **Edition**: Rust 2024
