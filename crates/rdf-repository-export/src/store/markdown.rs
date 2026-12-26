@@ -1,22 +1,23 @@
 use std::fs;
 use std::path::Path;
 
-use rdf_trilith_graph::{Triple, TripleBuf};
-use rdf_trilith_iri::{Iri, IriAbsolute, IriRelative};
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use rdf_trilith_iri::{Iri, IriAbsolute, IriRelative};
+use rdf_trilith_statement::TriplePositions;
+use rdf_trilith_term::Literal;
 use snafu::ResultExt;
-use rdf_trilith_term::{LexicalFormBuf, Literal};
 
 use crate::store::turtle::{TurtleBlock, TurtleConfig};
 use crate::store::wikilink::{Wikilink, WikilinkConfig, note_link_target};
 use crate::store::yaml::{Schema, YamlBlock, YamlConfig};
+use crate::store::{StoredTriple, same};
 use crate::tree::{Graph, RdfNode};
-use crate::{Error, ReadSnafu, ResolveSnafu, TermSnafu, UnclosedFrontmatterSnafu};
+use crate::{Error, ReadSnafu, ResolveSnafu, UnclosedFrontmatterSnafu};
 
 pub struct MarkdownFile {
     frontmatter: Option<FrontmatterBlock>,
     links: Vec<Wikilink>,
-    body: Option<TripleBuf>,
+    body: Option<StoredTriple>,
 }
 
 enum FrontmatterBlock {
@@ -32,43 +33,41 @@ pub struct MarkdownConfig<'a> {
     pub schema: &'a Schema,
 }
 
-impl Graph for MarkdownFile {
-    type Triple<'g> = Triple<'g>;
-
-    fn triples(&self) -> impl Iterator<Item = Triple<'_>> {
+impl MarkdownFile {
+    pub fn stored_triples(&self) -> impl Iterator<Item = &StoredTriple> {
         self.frontmatter
             .iter()
-            .flat_map(|block| block.triples())
-            .chain(self.links.iter().flat_map(|link| link.triples()))
-            .chain(self.body.iter().map(Triple::from))
+            .flat_map(FrontmatterBlock::stored_triples)
+            .chain(self.links.iter().flat_map(Wikilink::stored_triples))
+            .chain(&self.body)
+    }
+}
+
+impl Graph for MarkdownFile {
+    fn triples(&self) -> impl Iterator<Item = &impl TriplePositions> {
+        self.stored_triples()
     }
 
-    fn contains<'s>(&'s self, triple: Triple<'s>) -> bool {
-        self.triples().any(|candidate| candidate == triple)
+    fn contains(&self, triple: impl TriplePositions) -> bool {
+        self.stored_triples()
+            .any(|candidate| same(candidate, &triple))
     }
 
     fn len(&self) -> usize {
-        self.frontmatter.iter().map(Graph::len).sum::<usize>()
+        self.frontmatter
+            .iter()
+            .map(FrontmatterBlock::len)
+            .sum::<usize>()
             + self.links.len()
             + self.body.iter().count()
     }
 }
 
-impl Graph for FrontmatterBlock {
-    type Triple<'g> = Triple<'g>;
-
-    fn triples(&self) -> impl Iterator<Item = Triple<'_>> {
-        let triples: Box<dyn Iterator<Item = Triple<'_>> + '_> = match self {
-            FrontmatterBlock::Turtle(block) => Box::new(block.triples()),
-            FrontmatterBlock::Yaml(block) => Box::new(block.triples()),
-        };
-        triples
-    }
-
-    fn contains<'s>(&'s self, triple: Triple<'s>) -> bool {
+impl FrontmatterBlock {
+    fn stored_triples(&self) -> Box<dyn Iterator<Item = &StoredTriple> + '_> {
         match self {
-            FrontmatterBlock::Turtle(block) => block.contains(triple),
-            FrontmatterBlock::Yaml(block) => block.contains(triple),
+            FrontmatterBlock::Turtle(block) => Box::new(block.stored_triples()),
+            FrontmatterBlock::Yaml(block) => Box::new(block.stored_triples().iter()),
         }
     }
 
@@ -88,7 +87,7 @@ impl RdfNode for MarkdownFile {
         let markdown = markdown.strip_prefix('\u{feff}').unwrap_or(&markdown);
         let (frontmatter, body) = split_frontmatter(markdown)?;
         let links = body_links(body, config.base, config.link_predicate)?;
-        let body = body_triple(body, config.base, config.body_predicate)?;
+        let body = body_triple(body, config.base, config.body_predicate);
         let frontmatter = match frontmatter {
             Some(RawFrontmatter::Turtle(text)) => Some(FrontmatterBlock::Turtle(
                 TurtleBlock::construct(TurtleConfig {
@@ -171,20 +170,12 @@ fn body_links(body: &str, base: &IriAbsolute, predicate: &Iri) -> Result<Vec<Wik
         .collect()
 }
 
-fn body_triple(
-    body: &str,
-    base: &IriAbsolute,
-    predicate: &Iri,
-) -> Result<Option<TripleBuf>, Error> {
+fn body_triple(body: &str, base: &IriAbsolute, predicate: &Iri) -> Option<StoredTriple> {
     if body.trim().is_empty() {
-        return Ok(None);
+        return None;
     }
     let literal = Literal::Simple {
-        lexical_form: LexicalFormBuf::new(body).context(TermSnafu)?,
+        lexical_form: body.to_owned(),
     };
-    Ok(Some(TripleBuf::new(
-        base.to_owned(),
-        predicate.to_owned(),
-        literal,
-    )))
+    Some((base.to_owned().into(), predicate.to_owned(), literal.into()))
 }

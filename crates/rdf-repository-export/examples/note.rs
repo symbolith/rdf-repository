@@ -2,10 +2,9 @@ use std::error::Error;
 use std::fmt::Write;
 use std::{env, fs};
 
+use rdf_repository_export::{Graph, MarkdownConfig, MarkdownFile, RdfNode, Schema};
 use rdf_trilith_iri::{IriAbsoluteBuf, IriBuf};
-use rdf_repository_export::store::markdown::{MarkdownConfig, MarkdownFile};
-use rdf_repository_export::store::yaml::Schema;
-use rdf_repository_export::tree::{Graph, RdfNode};
+use rdf_trilith_statement::to_oxrdf;
 use serde_json::json;
 
 const INPUT: &str = r#"---
@@ -72,7 +71,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     })?;
     let mut output = String::new();
     for statement in file.triples() {
-        writeln!(output, "{} .", oxrdf::Triple::from(statement))?;
+        writeln!(output, "{} .", to_oxrdf(statement))?;
     }
     print!("{output}");
     assert_eq!(output, EXPECTED);

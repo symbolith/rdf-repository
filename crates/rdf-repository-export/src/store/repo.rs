@@ -2,13 +2,14 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rdf_trilith_graph::Triple;
 use rdf_trilith_iri::{Iri, IriAbsolute, IriAbsoluteBuf};
+use rdf_trilith_statement::TriplePositions;
 use snafu::{OptionExt, ResultExt};
 
 use crate::store::markdown::{MarkdownConfig, MarkdownFile};
 use crate::store::turtle::{TurtleBlock, TurtleConfig};
 use crate::store::yaml::Schema;
+use crate::store::{StoredTriple, same};
 use crate::tree::{Graph, RdfNode};
 use crate::{Error, ReadSnafu, ResolveSnafu, Utf8PathSnafu};
 
@@ -29,37 +30,32 @@ pub struct RepoConfig<'a> {
     pub schema: &'a Schema,
 }
 
-impl Graph for Repo {
-    type Triple<'g> = Triple<'g>;
-
-    fn triples(&self) -> impl Iterator<Item = Triple<'_>> {
-        self.files.iter().flat_map(|file| file.triples())
-    }
-
-    fn contains<'s>(&'s self, triple: Triple<'s>) -> bool {
-        self.files.iter().any(|file| file.contains(triple))
-    }
-
-    fn len(&self) -> usize {
-        self.files.iter().map(Graph::len).sum()
+impl Repo {
+    pub fn stored_triples(&self) -> impl Iterator<Item = &StoredTriple> {
+        self.files.iter().flat_map(File::stored_triples)
     }
 }
 
-impl Graph for File {
-    type Triple<'g> = Triple<'g>;
-
-    fn triples(&self) -> impl Iterator<Item = Triple<'_>> {
-        let triples: Box<dyn Iterator<Item = Triple<'_>> + '_> = match self {
-            File::Markdown(file) => Box::new(file.triples()),
-            File::Turtle(file) => Box::new(file.triples()),
-        };
-        triples
+impl Graph for Repo {
+    fn triples(&self) -> impl Iterator<Item = &impl TriplePositions> {
+        self.stored_triples()
     }
 
-    fn contains<'s>(&'s self, triple: Triple<'s>) -> bool {
+    fn contains(&self, triple: impl TriplePositions) -> bool {
+        self.stored_triples()
+            .any(|candidate| same(candidate, &triple))
+    }
+
+    fn len(&self) -> usize {
+        self.files.iter().map(File::len).sum()
+    }
+}
+
+impl File {
+    fn stored_triples(&self) -> Box<dyn Iterator<Item = &StoredTriple> + '_> {
         match self {
-            File::Markdown(file) => file.contains(triple),
-            File::Turtle(file) => file.contains(triple),
+            File::Markdown(file) => Box::new(file.stored_triples()),
+            File::Turtle(file) => Box::new(file.stored_triples()),
         }
     }
 

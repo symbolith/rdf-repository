@@ -9,8 +9,8 @@ description = "Convert Obsidian wiki to RDF/Turtle"
 oxrdf = { workspace = true }
 oxrdfio = { workspace = true }
 pulldown-cmark = { workspace = true }
-rdf-trilith-graph = { workspace = true, features = ["oxrdf"] }
 rdf-trilith-iri = { workspace = true }
+rdf-trilith-statement = { workspace = true, features = ["oxrdf"] }
 rdf-trilith-term = { workspace = true, features = ["oxrdf"] }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }

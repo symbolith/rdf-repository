@@ -1,4 +1,4 @@
-pub use rdf_trilith_graph::Graph;
+pub use rdf_trilith_statement::Graph;
 use rdf_trilith_term::{Object, Predicate, Subject};
 
 use crate::Error;

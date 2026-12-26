@@ -1,13 +1,14 @@
-use std::iter;
+use std::{iter, slice};
 
-use rdf_trilith_graph::{Triple, TripleBuf};
 use rdf_trilith_iri::{Iri, IriAbsolute};
+use rdf_trilith_statement::TriplePositions;
 
 use crate::Error;
+use crate::store::{StoredTriple, same};
 use crate::tree::{Graph, RdfNode};
 
 pub struct Wikilink {
-    triple: TripleBuf,
+    triple: StoredTriple,
 }
 
 pub struct WikilinkConfig<'a> {
@@ -16,15 +17,19 @@ pub struct WikilinkConfig<'a> {
     pub target: &'a Iri,
 }
 
-impl Graph for Wikilink {
-    type Triple<'g> = Triple<'g>;
+impl Wikilink {
+    pub fn stored_triples(&self) -> &[StoredTriple] {
+        slice::from_ref(&self.triple)
+    }
+}
 
-    fn triples(&self) -> impl Iterator<Item = Triple<'_>> {
-        iter::once(Triple::from(&self.triple))
+impl Graph for Wikilink {
+    fn triples(&self) -> impl Iterator<Item = &impl TriplePositions> {
+        iter::once(&self.triple)
     }
 
-    fn contains<'s>(&'s self, triple: Triple<'s>) -> bool {
-        triple == Triple::from(&self.triple)
+    fn contains(&self, triple: impl TriplePositions) -> bool {
+        same(&self.triple, triple)
     }
 
     fn len(&self) -> usize {
@@ -37,16 +42,16 @@ impl RdfNode for Wikilink {
 
     fn construct(config: Self::Config<'_>) -> Result<Self, Error> {
         Ok(Wikilink {
-            triple: TripleBuf::new(
-                config.subject.to_owned(),
+            triple: (
+                config.subject.to_owned().into(),
                 config.predicate.to_owned(),
-                config.target.to_owned(),
+                config.target.to_owned().into(),
             ),
         })
     }
 }
 
-pub(crate) fn note_link_target(destination: &str) -> Option<&str> {
+pub fn note_link_target(destination: &str) -> Option<&str> {
     let destination = destination
         .split_once('#')
         .map_or(destination, |(path, _)| path);

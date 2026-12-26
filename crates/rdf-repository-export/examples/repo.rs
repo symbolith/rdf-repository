@@ -1,11 +1,10 @@
 use std::error::Error;
 use std::{env, fs};
 
-use rdf_trilith_iri::{IriAbsoluteBuf, IriBuf};
 use oxrdfio::{RdfFormat, RdfSerializer};
-use rdf_repository_export::store::repo::{Repo, RepoConfig};
-use rdf_repository_export::store::yaml::Schema;
-use rdf_repository_export::tree::{Graph, RdfNode};
+use rdf_repository_export::{Graph, RdfNode, Repo, RepoConfig, Schema};
+use rdf_trilith_iri::{IriAbsoluteBuf, IriBuf};
+use rdf_trilith_statement::to_oxrdf;
 use serde_json::json;
 
 const PLAN: &str = r#"---
@@ -61,7 +60,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     })?;
     let mut serializer = RdfSerializer::from_format(RdfFormat::Turtle).for_writer(Vec::new());
     for triple in repo.triples() {
-        serializer.serialize_triple(&oxrdf::Triple::from(triple))?;
+        serializer.serialize_triple(&to_oxrdf(triple))?;
     }
     let output = String::from_utf8(serializer.finish()?)?;
     print!("{output}");

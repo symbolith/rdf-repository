@@ -1,29 +1,36 @@
 use std::ops::Range;
 
-use rdf_trilith_graph::{Triple, TripleBuf};
+use rdf_trilith_statement::TriplePositions;
 
 use crate::Error;
+use crate::store::{StoredTriple, same};
 use crate::tree::{Graph, RdfNode};
 
 pub struct Statement {
     pub span: Range<usize>,
-    triples: Vec<TripleBuf>,
+    triples: Vec<StoredTriple>,
 }
 
 pub struct StatementConfig {
     pub span: Range<usize>,
-    pub triples: Vec<TripleBuf>,
+    pub triples: Vec<StoredTriple>,
+}
+
+impl Statement {
+    pub fn stored_triples(&self) -> &[StoredTriple] {
+        &self.triples
+    }
 }
 
 impl Graph for Statement {
-    type Triple<'g> = Triple<'g>;
-
-    fn triples(&self) -> impl Iterator<Item = Triple<'_>> {
-        self.triples.iter().map(Triple::from)
+    fn triples(&self) -> impl Iterator<Item = &impl TriplePositions> {
+        self.triples.iter()
     }
 
-    fn contains<'s>(&'s self, triple: Triple<'s>) -> bool {
-        self.triples().any(|candidate| candidate == triple)
+    fn contains(&self, triple: impl TriplePositions) -> bool {
+        self.triples
+            .iter()
+            .any(|candidate| same(candidate, &triple))
     }
 
     fn len(&self) -> usize {
