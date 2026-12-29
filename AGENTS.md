@@ -18,8 +18,10 @@ Virtual Cargo workspace, all crates under `crates/`.
 - **Frontmatter RDF formats**: Turtle, JSON-LD, N-Triples, RDF/XML, N-Quads, TriG
 - **Markdown parser**: TBD (comrak or pulldown-cmark)
 - **Edition**: Rust 2024
+- Command line: clap derive in the binary `rdf-r-export` (`crates/rdf-repository-export/src/main.rs`); its flags mirror `rdf-diagram-cli` (`--output`, `--serialization`); errors are snafu, never anyhow
+- Links: `rdf-trilith-links` parses them in rdf-repository-export; construction takes two runs, the first parses every file and finds the keys (`store/keys.rs`, today the file name), the second resolves each key link to every resource of its key
 
 ## Conventions
 
 - No inline RDF yet (deferred)
-- Additional deps (markdown parser, SPARQL, CLI framework) added as features land
+- Additional deps (markdown parser, SPARQL) added as features land

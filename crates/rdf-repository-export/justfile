@@ -1,5 +1,11 @@
 run:
-    cargo run --example repo
+    cargo run -- \
+        --base https://wiki.example.org/ \
+        --link-predicate http://purl.org/dc/terms/references \
+        --body-predicate http://schema.org/text \
+        --context tests/fixtures/context.json \
+        --serialization turtle \
+        tests/fixtures
 
 build:
     cargo build
