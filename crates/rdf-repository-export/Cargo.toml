@@ -3,13 +3,19 @@ name = "rdf-repository-export"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Convert Obsidian wiki to RDF/Turtle"
+description = "Export the triples of a repository of markdown and Turtle files"
+
+[[bin]]
+name = "rdf-r-export"
+path = "src/main.rs"
 
 [dependencies]
+clap = { workspace = true }
 oxrdf = { workspace = true }
 oxrdfio = { workspace = true }
 pulldown-cmark = { workspace = true }
 rdf-trilith-iri = { workspace = true }
+rdf-trilith-links = { workspace = true, features = ["scanner"] }
 rdf-trilith-statement = { workspace = true, features = ["oxrdf"] }
 rdf-trilith-term = { workspace = true, features = ["oxrdf"] }
 serde_json = { workspace = true }

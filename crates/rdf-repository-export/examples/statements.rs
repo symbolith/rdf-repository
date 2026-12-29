@@ -1,20 +1,14 @@
 use std::error::Error;
 use std::fmt::Write;
+use std::path::Path;
+use std::{env, fs};
 
-use rdf_repository_export::{Graph, RdfNode, TurtleBlock, TurtleConfig};
-use rdf_trilith_iri::IriAbsoluteBuf;
+use rdf_repository_export::{Config, Graph, GraphLocations, JsonLdContext, RdfRepository};
+use rdf_trilith_iri::{IriAbsoluteBuf, IriBuf};
 use rdf_trilith_statement::to_oxrdf;
+use serde_json::json;
 
-const EXPECTED: &str = r#"0..44 "@prefix prov: <http://www.w3.org/ns/prov#> ."
-46..103 "<> a prov:Activity ;\n    prov:wasAssociatedWith <alice> ."
-    <https://rdf-r.org/ex-note> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/prov#Activity>
-    <https://rdf-r.org/ex-note> <http://www.w3.org/ns/prov#wasAssociatedWith> <https://rdf-r.org/alice>
-105..127 "<alice> a prov:Agent ."
-    <https://rdf-r.org/alice> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/prov#Agent>
-"#;
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let text = "\
+const INPUT: &str = "\
 @prefix prov: <http://www.w3.org/ns/prov#> .
 
 <> a prov:Activity ;
@@ -22,21 +16,41 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 <alice> a prov:Agent .
 ";
-    let base = IriAbsoluteBuf::new("https://rdf-r.org/ex-note").unwrap();
-    let block = TurtleBlock::construct(TurtleConfig { text, base: &base })?;
+
+const EXPECTED: &str = r#"<https://rdf-r.org/note.ttl> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/prov#Activity>
+    note.ttl 46..103 "<> a prov:Activity ;\n    prov:wasAssociatedWith <alice> ."
+<https://rdf-r.org/note.ttl> <http://www.w3.org/ns/prov#wasAssociatedWith> <https://rdf-r.org/alice>
+    note.ttl 46..103 "<> a prov:Activity ;\n    prov:wasAssociatedWith <alice> ."
+<https://rdf-r.org/alice> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/ns/prov#Agent>
+    note.ttl 105..127 "<alice> a prov:Agent ."
+"#;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let directory = env::temp_dir().join("rdf-repository-example-statements");
+    fs::create_dir_all(&directory)?;
+    fs::write(directory.join("note.ttl"), INPUT)?;
+    env::set_current_dir(&directory)?;
+    let base = IriAbsoluteBuf::new("https://rdf-r.org/").unwrap();
+    let link_predicate = IriBuf::new("http://purl.org/dc/terms/references").unwrap();
+    let body_predicate = IriBuf::new("http://schema.org/text").unwrap();
+    let context = JsonLdContext::new(json!({}))?;
+    let repository = RdfRepository::construct(&Config {
+        paths: &[Path::new("note.ttl")],
+        base: Some(&base),
+        link_predicate: Some(&link_predicate),
+        body_predicate: &body_predicate,
+        context: &context,
+    })?;
     let mut output = String::new();
-    for statement in block.statements() {
-        writeln!(
-            output,
-            "{:?} {:?}",
-            statement.span,
-            &text[statement.span.clone()]
-        )?;
-        for triple in statement.triples() {
-            writeln!(output, "    {}", to_oxrdf(triple))?;
+    for triple in repository.triples() {
+        writeln!(output, "{}", to_oxrdf(triple))?;
+        for location in repository.locations(triple) {
+            let source = &INPUT[location.span.clone()];
+            let path = location.path.display();
+            writeln!(output, "    {path} {:?} {source:?}", location.span)?;
         }
     }
-    assert_eq!(output, EXPECTED);
     print!("{output}");
+    assert_eq!(output, EXPECTED);
     Ok(())
 }

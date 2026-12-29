@@ -1,0 +1,14 @@
+{
+  "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+  "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+  "prov": "http://www.w3.org/ns/prov#",
+  "wiki": "http://dziw.is/wiki#",
+  "xsd": "http://www.w3.org/2001/XMLSchema#",
+  "dcterms": "http://purl.org/dc/terms/",
+  "aliases": "rdfs:label",
+  "type": { "@id": "rdf:type", "@type": "@id" },
+  "summary": "dcterms:abstract",
+  "startedAtTime": { "@id": "prov:startedAtTime", "@type": "xsd:date" },
+  "personMonth": "wiki:personMonth",
+  "wasAssociatedWith": { "@id": "prov:wasAssociatedWith", "@type": "@id" }
+}

@@ -1,15 +1,21 @@
+pub mod keys;
 pub mod markdown;
 pub mod repo;
 pub mod turtle;
 pub mod wikilink;
 pub mod yaml;
 
-use rdf_trilith_statement::{ObjectBuf, PredicateBuf, SubjectBuf, TriplePositions};
+use std::ops::Range;
+
+use rdf_trilith_statement::{ObjectBuf, PredicateBuf, SubjectBuf};
 
 pub type StoredTriple = (SubjectBuf, PredicateBuf, ObjectBuf);
 
-pub fn same(left: impl TriplePositions, right: impl TriplePositions) -> bool {
-    left.subject() == right.subject()
-        && left.predicate() == right.predicate()
-        && left.object() == right.object()
+pub struct Spanned<'a> {
+    pub span: &'a Range<usize>,
+    pub triple: &'a StoredTriple,
+}
+
+pub fn shift(span: Range<usize>, offset: usize) -> Range<usize> {
+    span.start + offset..span.end + offset
 }

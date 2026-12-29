@@ -1,16 +1,20 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 use rdf_repository_export::{
-    Graph, MarkdownConfig, MarkdownFile, RdfNode, Repo, RepoConfig, Schema, StoredTriple,
-    TurtleBlock, TurtleConfig,
+    Config, Error, Graph, GraphLocations, JsonLdContext, KeyLink, ParseError, RdfRepository,
+    TriplePositions,
 };
 use rdf_trilith_iri::{IriAbsoluteBuf, IriBuf};
-use rdf_trilith_statement::{GraphMut, MemoryGraph, ObjectBuf, TriplePositions};
+use rdf_trilith_statement::{GraphMut, MemoryGraph, ObjectBuf, PredicateBuf, SubjectBuf};
 use rdf_trilith_term::{DatatypeIriBuf, Literal};
 use serde_json::json;
 
-const BASE: &str = "https://wiki.example.org/note";
+const BASE: &str = "https://wiki.example.org/";
+
+type Triple = (SubjectBuf, PredicateBuf, ObjectBuf);
 
 fn iri(text: &str) -> IriBuf {
     IriBuf::new(text).unwrap()
@@ -22,6 +26,14 @@ fn references() -> IriBuf {
 
 fn rdf_type() -> IriBuf {
     iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#type")
+}
+
+fn label() -> IriBuf {
+    iri("http://www.w3.org/2000/01/rdf-schema#label")
+}
+
+fn associated_with() -> IriBuf {
+    iri("http://www.w3.org/ns/prov#wasAssociatedWith")
 }
 
 fn body_predicate() -> IriBuf {
@@ -48,30 +60,44 @@ fn body_count(graph: &MemoryGraph) -> usize {
         .count()
 }
 
-fn schema() -> Schema {
-    let context = json!({
-        "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
-        "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
-        "prov": "http://www.w3.org/ns/prov#",
-        "wiki": "http://dziw.is/wiki#",
-        "xsd": "http://www.w3.org/2001/XMLSchema#",
-        "aliases": "rdfs:label",
-        "type": {"@id": "rdf:type", "@type": "@id"},
-        "dcterms": "http://purl.org/dc/terms/",
-        "summary": "dcterms:abstract",
-        "startedAtTime": {"@id": "prov:startedAtTime", "@type": "xsd:date"},
-        "personMonth": "wiki:personMonth",
-        "wasAssociatedWith": {"@id": "prov:wasAssociatedWith", "@type": "@id"},
-    });
-    Schema { context }
+fn context() -> JsonLdContext {
+    let terms = serde_json::from_str(include_str!("fixtures/context.json")).unwrap();
+    JsonLdContext::new(terms).unwrap()
 }
 
-fn note(stem: &str) -> IriBuf {
-    iri(&format!("{BASE}/{stem}"))
+fn fixture(name: &str) -> IriBuf {
+    iri(&format!("{BASE}tests/fixtures/{name}"))
 }
 
-fn triple(subject: IriBuf, predicate: IriBuf, object: impl Into<ObjectBuf>) -> StoredTriple {
+fn key_fixture(name: &str) -> IriBuf {
+    iri(&format!("{BASE}tests/keys/{name}"))
+}
+
+fn edge(name: &str) -> IriBuf {
+    iri(&format!("{BASE}tests/edge/{name}"))
+}
+
+fn file_iri(path: &Path) -> IriBuf {
+    iri(&format!("file://{}", path.display()))
+}
+
+fn triple(subject: IriBuf, predicate: IriBuf, object: impl Into<ObjectBuf>) -> Triple {
     (subject.into(), predicate, object.into())
+}
+
+fn construct(paths: &[&Path], base: Option<&str>) -> Result<RdfRepository, Error> {
+    let base = base.map(|base| IriAbsoluteBuf::new(base).unwrap());
+    RdfRepository::construct(&Config {
+        paths,
+        base: base.as_deref(),
+        link_predicate: Some(&references()),
+        body_predicate: &body_predicate(),
+        context: &context(),
+    })
+}
+
+fn repository(paths: &[&Path], base: Option<&str>) -> RdfRepository {
+    construct(paths, base).unwrap()
 }
 
 fn collect(store: &impl Graph) -> MemoryGraph {
@@ -82,54 +108,59 @@ fn collect(store: &impl Graph) -> MemoryGraph {
     graph
 }
 
-fn export_from(directory: &str, fixture: &str) -> MemoryGraph {
-    let stem = fixture.strip_suffix(".md").unwrap();
-    let path = Path::new(directory).join(fixture);
-    let base = IriAbsoluteBuf::new(&format!("{BASE}/{stem}")).unwrap();
-    let schema = schema();
-    let file = MarkdownFile::construct(MarkdownConfig {
-        path: &path,
-        base: &base,
-        link_predicate: &references(),
-        body_predicate: &body_predicate(),
-        schema: &schema,
-    })
-    .unwrap();
-    collect(&file)
+fn export(path: &str) -> MemoryGraph {
+    collect(&repository(&[Path::new(path)], Some(BASE)))
 }
 
-fn export(fixture: &str) -> MemoryGraph {
-    export_from("tests/fixtures", fixture)
+fn located_source(repository: &RdfRepository, triple: &Triple) -> String {
+    let location = repository.locations(triple).next().unwrap();
+    let content = fs::read_to_string(location.path).unwrap();
+    content[location.span].to_owned()
 }
 
-fn edge(fixture: &str) -> MemoryGraph {
-    export_from("tests/edge", fixture)
+fn spans(repository: &RdfRepository) -> HashSet<Range<usize>> {
+    repository
+        .triples()
+        .flat_map(|triple| repository.locations(triple))
+        .map(|location| location.span)
+        .collect()
+}
+
+fn turtle_file(name: &str, text: &str) -> PathBuf {
+    temporary_file(name, "doc.ttl", text)
+}
+
+fn temporary_file(name: &str, file_name: &str, text: &str) -> PathBuf {
+    let directory = env::temp_dir()
+        .join("rdf-repository-export-tests")
+        .join(name);
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(file_name);
+    fs::write(&path, text).unwrap();
+    path
 }
 
 #[test]
 fn note_without_frontmatter() {
-    let graph = export("minimal.md");
-    let expected = triple(
-        note("minimal"),
-        references(),
-        note("0176aad4-8445-431d-93f0-eeff1a5b5f09"),
-    );
-    assert!(graph.contains(&expected));
+    let graph = export("tests/fixtures/minimal.md");
+    let expected = [
+        fixture("0176aad4-8445-431d-93f0-eeff1a5b5f09.md"),
+        iri("https://example.com/"),
+    ];
+    for target in expected {
+        assert!(graph.contains(triple(fixture("minimal.md"), references(), target)));
+    }
     assert_eq!(body_count(&graph), 1);
-    assert_eq!(graph.len(), 2);
+    assert_eq!(graph.len(), 3);
 }
 
 #[test]
 fn note_with_yaml_frontmatter() {
-    let graph = export("plan.md");
-    let subject = note("plan");
+    let graph = export("tests/fixtures/plan.md");
+    let subject = fixture("plan.md");
     let expected = [
-        triple(subject.clone(), rdf_type(), note("20251204173152")),
-        triple(
-            subject.clone(),
-            iri("http://www.w3.org/2000/01/rdf-schema#label"),
-            simple("AP1"),
-        ),
+        triple(subject.clone(), rdf_type(), fixture("20251204173152.md")),
+        triple(subject.clone(), label(), simple("AP1")),
         triple(
             subject.clone(),
             iri("http://www.w3.org/ns/prov#startedAtTime"),
@@ -137,18 +168,18 @@ fn note_with_yaml_frontmatter() {
         ),
         triple(
             subject.clone(),
-            iri("http://www.w3.org/ns/prov#wasAssociatedWith"),
-            note("60178bab-87e1-4425-943d-873d35f6c928"),
+            associated_with(),
+            fixture("60178bab-87e1-4425-943d-873d35f6c928.md"),
         ),
         triple(
             subject.clone(),
             references(),
-            note("bf9186dc-894b-4a7a-8efb-701657478b02"),
+            fixture("bf9186dc-894b-4a7a-8efb-701657478b02.md"),
         ),
         triple(
             subject,
             references(),
-            note("3c46d666-b5a6-499d-a4ab-ef659982b882"),
+            fixture("3c46d666-b5a6-499d-a4ab-ef659982b882.md"),
         ),
     ];
     for triple in expected {
@@ -158,8 +189,8 @@ fn note_with_yaml_frontmatter() {
 
 #[test]
 fn note_with_turtle_frontmatter() {
-    let graph = export("turtle.md");
-    let subject = note("turtle");
+    let graph = export("tests/fixtures/turtle.md");
+    let subject = fixture("turtle.md");
     let expected = [
         triple(
             subject.clone(),
@@ -168,13 +199,13 @@ fn note_with_turtle_frontmatter() {
         ),
         triple(
             subject.clone(),
-            iri("http://www.w3.org/ns/prov#wasAssociatedWith"),
-            note("60178bab-87e1-4425-943d-873d35f6c928"),
+            associated_with(),
+            fixture("60178bab-87e1-4425-943d-873d35f6c928"),
         ),
         triple(
             subject,
             references(),
-            note("3c46d666-b5a6-499d-a4ab-ef659982b882"),
+            fixture("3c46d666-b5a6-499d-a4ab-ef659982b882.md"),
         ),
     ];
     for triple in expected {
@@ -183,44 +214,67 @@ fn note_with_turtle_frontmatter() {
 }
 
 #[test]
-fn repo_produces_the_union() {
-    let repo = Repo::construct(RepoConfig {
-        root: Path::new("tests/fixtures"),
-        base: &IriAbsoluteBuf::new(BASE).unwrap(),
-        link_predicate: &references(),
-        body_predicate: &body_predicate(),
-        schema: &schema(),
-    })
-    .unwrap();
-    let graph = collect(&repo);
-    assert_eq!(graph.len(), 20);
+fn directory_produces_the_union_of_its_files() {
+    let graph = export("tests/fixtures");
+    assert_eq!(graph.len(), 21);
     assert_eq!(body_count(&graph), 5);
     assert!(graph.contains(triple(
-        note("minimal"),
+        fixture("minimal.md"),
         references(),
-        note("0176aad4-8445-431d-93f0-eeff1a5b5f09"),
+        fixture("0176aad4-8445-431d-93f0-eeff1a5b5f09.md"),
     )));
     assert!(graph.contains(triple(
-        note("turtle"),
+        fixture("turtle.md"),
         rdf_type(),
         iri("http://www.w3.org/ns/prov#Activity"),
     )));
     assert!(graph.contains(triple(
-        note("sub/nested"),
+        fixture("sub/nested.md"),
         references(),
-        note("sub/sibling"),
+        fixture("sub/sibling.md"),
     )));
     assert!(graph.contains(triple(
-        note("sub/My%20Note"),
+        fixture("sub/My%20Note.md"),
         references(),
-        note("sub/minimal"),
+        fixture("sub/minimal.md"),
     )));
-    assert!(graph.contains(triple(note("graph"), references(), note("minimal"))));
+    assert!(graph.contains(triple(
+        fixture("graph.ttl"),
+        references(),
+        fixture("minimal"),
+    )));
 }
 
-fn turtle_block(text: &str) -> TurtleBlock {
-    let base = IriAbsoluteBuf::new(&format!("{BASE}/doc")).unwrap();
-    TurtleBlock::construct(TurtleConfig { text, base: &base }).unwrap()
+#[test]
+fn file_listed_twice_is_read_once() {
+    let directory = Path::new("tests/fixtures");
+    let file = Path::new("tests/fixtures/minimal.md");
+    assert_eq!(repository(&[directory, file], Some(BASE)).len(), 21);
+}
+
+#[test]
+fn absolute_path_is_the_file_iri() {
+    let path = turtle_file(
+        "absolute",
+        "<> <http://example.org/p> <http://example.org/a> .\n",
+    );
+    let graph = collect(&repository(&[&path], Some(BASE)));
+    assert!(graph.contains(triple(
+        file_iri(&path),
+        iri("http://example.org/p"),
+        iri("http://example.org/a"),
+    )));
+}
+
+#[test]
+fn relative_path_without_base_resolves_against_the_working_directory() {
+    let graph = collect(&repository(&[Path::new("tests/fixtures/minimal.md")], None));
+    let directory = env::current_dir().unwrap().join("tests/fixtures");
+    assert!(graph.contains(triple(
+        file_iri(&directory.join("minimal.md")),
+        references(),
+        file_iri(&directory.join("0176aad4-8445-431d-93f0-eeff1a5b5f09.md")),
+    )));
 }
 
 #[test]
@@ -228,31 +282,39 @@ fn turtle_statements_carry_spans() {
     let text = "@prefix prov: <http://www.w3.org/ns/prov#> .\n\
                 <> a prov:Activity .\n\
                 <> prov:wasAssociatedWith <other> .\n";
-    let block = turtle_block(text);
-    let statements = block.statements();
-    assert_eq!(statements.len(), 3);
-    assert_eq!(statements[0].triples().count(), 0);
-    assert_eq!(statements[1].triples().count(), 1);
-    assert_eq!(statements[2].triples().count(), 1);
-    assert!(text[statements[0].span.clone()].starts_with("@prefix"));
-    assert!(text[statements[2].span.clone()].starts_with("<> prov:wasAssociatedWith"));
-    assert_eq!(collect(&block).len(), 2);
+    let path = turtle_file("spans", text);
+    let repository = repository(&[&path], Some(BASE));
+    let association = triple(
+        file_iri(&path),
+        associated_with(),
+        file_iri(&path.with_file_name("other")),
+    );
+    let locations: Vec<_> = repository.locations(&association).collect();
+    assert_eq!(locations.len(), 1);
+    assert_eq!(locations[0].path, path);
+    assert_eq!(
+        &text[locations[0].span.clone()],
+        "<> prov:wasAssociatedWith <other> ."
+    );
+    assert_eq!(repository.len(), 2);
 }
 
 #[test]
 fn same_subject_in_two_statements() {
     let text = "<> <http://example.org/p> <http://example.org/a> .\n\
                 <> <http://example.org/q> <http://example.org/b> .\n";
-    let block = turtle_block(text);
-    assert_eq!(block.statements().len(), 2);
-    assert_eq!(collect(&block).len(), 2);
+    let path = turtle_file("same-subject", text);
+    let repository = repository(&[&path], Some(BASE));
+    assert_eq!(spans(&repository).len(), 2);
+    assert_eq!(repository.len(), 2);
 }
 
 #[test]
 fn shared_blank_node_label_across_statements() {
     let text = "_:shared <http://example.org/p> <http://example.org/a> .\n\
                 _:shared <http://example.org/p> <http://example.org/b> .\n";
-    let graph = collect(&turtle_block(text));
+    let path = turtle_file("shared-blank-node", text);
+    let graph = collect(&repository(&[&path], Some(BASE)));
     assert_eq!(graph.len(), 2);
     let subjects: HashSet<_> = graph.triples().map(|triple| triple.subject()).collect();
     assert_eq!(subjects.len(), 1);
@@ -261,39 +323,94 @@ fn shared_blank_node_label_across_statements() {
 #[test]
 fn blank_node_property_list_statement() {
     let text = "<> <http://example.org/p> [ <http://example.org/q> <http://example.org/o> ] .\n";
-    let block = turtle_block(text);
-    assert_eq!(block.statements().len(), 1);
-    assert_eq!(collect(&block).len(), 2);
+    let path = turtle_file("property-list", text);
+    let repository = repository(&[&path], Some(BASE));
+    assert_eq!(spans(&repository).len(), 1);
+    assert_eq!(repository.len(), 2);
+}
+
+#[test]
+fn link_location_spans_the_link() {
+    let repository = repository(&[Path::new("tests/fixtures/minimal.md")], Some(BASE));
+    let link = triple(
+        fixture("minimal.md"),
+        references(),
+        fixture("0176aad4-8445-431d-93f0-eeff1a5b5f09.md"),
+    );
+    assert_eq!(
+        located_source(&repository, &link),
+        "[another note](0176aad4-8445-431d-93f0-eeff1a5b5f09.md)"
+    );
+}
+
+#[test]
+fn body_location_spans_the_body() {
+    let path = Path::new("tests/fixtures/minimal.md");
+    let content = fs::read_to_string(path).unwrap();
+    let repository = repository(&[path], Some(BASE));
+    let body = triple(fixture("minimal.md"), body_predicate(), simple(&content));
+    assert_eq!(located_source(&repository, &body), content);
+}
+
+#[test]
+fn yaml_location_spans_the_frontmatter_block() {
+    let repository = repository(&[Path::new("tests/fixtures/plan.md")], Some(BASE));
+    let aliases = triple(fixture("plan.md"), label(), simple("AP1"));
+    let source = located_source(&repository, &aliases);
+    assert!(source.starts_with("---\naliases:"));
+    assert!(source.trim_end().ends_with("873d35f6c928.md)\"\n---"));
+}
+
+#[test]
+fn turtle_frontmatter_location_spans_the_statement() {
+    let repository = repository(&[Path::new("tests/fixtures/turtle.md")], Some(BASE));
+    let activity = triple(
+        fixture("turtle.md"),
+        rdf_type(),
+        iri("http://www.w3.org/ns/prov#Activity"),
+    );
+    let source = located_source(&repository, &activity);
+    assert!(source.starts_with("<> a prov:Activity ;"));
+    assert!(source.ends_with("<60178bab-87e1-4425-943d-873d35f6c928> ."));
+}
+
+#[test]
+fn location_counts_the_byte_order_mark() {
+    let repository = repository(&[Path::new("tests/edge/bom.md")], Some(BASE));
+    let aliases = triple(edge("bom.md"), label(), simple("x"));
+    let location = repository.locations(&aliases).next().unwrap();
+    assert_eq!(location.span.start, '\u{feff}'.len_utf8());
+    assert!(located_source(&repository, &aliases).starts_with("---"));
 }
 
 #[test]
 fn link_with_heading_anchor() {
-    let graph = edge("anchor.md");
-    assert!(graph.contains(triple(note("anchor"), references(), note("other"))));
+    let graph = export("tests/edge/anchor.md");
+    assert!(graph.contains(triple(
+        edge("anchor.md"),
+        references(),
+        edge("other.md#tasks"),
+    )));
     assert_eq!(graph.len(), 2);
 }
 
 #[test]
 fn comment_only_frontmatter() {
-    let graph = edge("comment.md");
+    let graph = export("tests/edge/comment.md");
     assert_eq!(body_count(&graph), 1);
     assert_eq!(graph.len(), 1);
 }
 
 #[test]
 fn markdown_link_in_literal_survives() {
-    let graph = edge("links.md");
+    let graph = export("tests/edge/links.md");
     let expected = [
         triple(
-            note("links"),
+            edge("links.md"),
             iri("http://purl.org/dc/terms/abstract"),
             simple("[AP2](3c46d666.md)"),
         ),
-        triple(
-            note("links"),
-            iri("http://www.w3.org/ns/prov#wasAssociatedWith"),
-            note("60178bab"),
-        ),
+        triple(edge("links.md"), associated_with(), edge("60178bab.md")),
     ];
     for triple in expected {
         assert!(graph.contains(&triple), "missing {triple:?}");
@@ -302,20 +419,165 @@ fn markdown_link_in_literal_survives() {
 
 #[test]
 fn crlf_turtle_frontmatter() {
-    let graph = edge("crlf.md");
-    assert!(graph.contains(triple(
-        note("crlf"),
-        iri("http://www.w3.org/ns/prov#wasAssociatedWith"),
-        note("other"),
-    )));
+    let graph = export("tests/edge/crlf.md");
+    assert!(graph.contains(triple(edge("crlf.md"), associated_with(), edge("other"))));
 }
 
 #[test]
 fn byte_order_mark_before_frontmatter() {
-    let graph = edge("bom.md");
+    let graph = export("tests/edge/bom.md");
+    assert!(graph.contains(triple(edge("bom.md"), label(), simple("x"))));
+}
+
+#[test]
+fn parse_error_names_the_file() {
+    let path = temporary_file("unmapped-key", "note.md", "---\nunmapped: value\n---\n");
+    let Err(Error::Parse {
+        path: failed,
+        source,
+    }) = construct(&[&path], Some(BASE))
+    else {
+        panic!("expected a parse error");
+    };
+    assert_eq!(failed, path);
+    assert!(matches!(source, ParseError::UnmappedKey { key } if key == "unmapped"));
+}
+
+#[test]
+fn invalid_context_is_rejected() {
+    let unknown_keyword = json!({"a": {"@id": "http://example.org/a", "@bogus": 1}});
+    assert!(JsonLdContext::new(json!(42)).is_err());
+    assert!(JsonLdContext::new(json!({"a": 42})).is_err());
+    assert!(JsonLdContext::new(unknown_keyword).is_err());
+}
+
+#[test]
+fn key_link_resolves_to_the_file_of_that_name() {
+    let graph = export("tests/keys");
+    let subject = key_fixture("linking.md");
+    let expected = [
+        triple(subject.clone(), references(), key_fixture("notes/plan.md")),
+        triple(
+            subject.clone(),
+            associated_with(),
+            key_fixture("notes/organization.md"),
+        ),
+        triple(
+            subject,
+            associated_with(),
+            key_fixture("notes/Über%20sicht.md"),
+        ),
+    ];
+    for triple in expected {
+        assert!(graph.contains(&triple), "missing {triple:?}");
+    }
+}
+
+#[test]
+fn key_naming_several_files_links_each() {
+    let graph = export("tests/keys");
+    for target in ["notes/shared.md", "more/shared.md"] {
+        assert!(graph.contains(triple(
+            key_fixture("linking.md"),
+            references(),
+            key_fixture(target),
+        )));
+    }
+}
+
+#[test]
+fn wiki_link_is_a_key_link() {
+    let repository = repository(&[Path::new("tests/keys")], Some(BASE));
+    let link = triple(
+        key_fixture("linking.md"),
+        references(),
+        key_fixture("notes/plan.md"),
+    );
+    let content = fs::read_to_string("tests/keys/linking.md").unwrap();
+    let sources: HashSet<&str> = repository
+        .locations(&link)
+        .map(|location| &content[location.span])
+        .collect();
+    assert_eq!(sources, HashSet::from(["[the plan](plan)", "[[plan]]"]));
+}
+
+#[test]
+fn key_naming_no_resource_is_unresolved() {
+    let path = temporary_file("unresolved-key", "note.md", "See [x](missing).\n");
+    let repository = repository(&[&path], Some(BASE));
+    let links: Vec<KeyLink> = repository.key_links().collect();
+    let [KeyLink::Unresolved { path: linking, key }] = links.as_slice() else {
+        panic!("expected one unresolved key link");
+    };
+    assert_eq!(*linking, path);
+    assert_eq!(key.to_string(), "missing");
+    assert_eq!(repository.len(), 1);
+}
+
+#[test]
+fn resolved_key_link_names_every_resource() {
+    let repository = repository(&[Path::new("tests/keys")], Some(BASE));
+    let resources: HashSet<&IriBuf> = repository
+        .key_links()
+        .filter_map(|link| match link {
+            KeyLink::Resolved { key, resources, .. } if key.to_string() == "shared" => {
+                Some(resources)
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let expected = [
+        key_fixture("notes/shared.md"),
+        key_fixture("more/shared.md"),
+    ];
+    assert_eq!(resources, expected.iter().collect());
+}
+
+#[test]
+fn absolute_frontmatter_target_is_the_iri() {
+    let graph = export("tests/edge/absolute.md");
     assert!(graph.contains(triple(
-        note("bom"),
-        iri("http://www.w3.org/2000/01/rdf-schema#label"),
-        simple("x"),
+        edge("absolute.md"),
+        associated_with(),
+        iri("https://infai.org/"),
     )));
+}
+
+#[test]
+fn rejected_link_fails() {
+    let path = temporary_file("rejected-link", "note.md", "See [[a b/x]].\n");
+    let Err(Error::Parse { source, .. }) = construct(&[&path], Some(BASE)) else {
+        panic!("expected a parse error");
+    };
+    assert!(matches!(source, ParseError::Link { link, .. } if link == "[[a b/x]]"));
+}
+
+#[test]
+fn reference_link_is_read_like_an_inline_link() {
+    let repository = repository(&[Path::new("tests/edge/reference.md")], Some(BASE));
+    let link = triple(edge("reference.md"), references(), edge("other.md"));
+    let content = fs::read_to_string("tests/edge/reference.md").unwrap();
+    let sources: Vec<&str> = repository
+        .locations(&link)
+        .map(|location| &content[location.span])
+        .collect();
+    assert_eq!(sources, ["[the plan][plan]", "[plan][]", "[plan]"]);
+    assert_eq!(repository.len(), 4);
+}
+
+#[test]
+fn without_link_predicate_body_links_yield_no_triple() {
+    let repository = RdfRepository::construct(&Config {
+        paths: &[Path::new("tests/keys/linking.md")],
+        base: Some(&IriAbsoluteBuf::new(BASE).unwrap()),
+        link_predicate: None,
+        body_predicate: &body_predicate(),
+        context: &context(),
+    })
+    .unwrap();
+    let graph = collect(&repository);
+    assert_eq!(body_count(&graph), 1);
+    assert_eq!(graph.len(), 1);
+    assert_eq!(repository.key_links().count(), 2);
 }
